@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="lt">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Formos statistika</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        .card { background: white; border-radius: 16px; box-shadow: 0 10px 25px rgba(0,0,0,0.06); }
+    </style>
+</head>
+<body class="bg-gray-50 font-sans text-gray-900 min-h-screen p-4">
+    <div class="max-w-4xl mx-auto">
+        <div class="flex items-center justify-between mb-6">
+            <div>
+                <h1 class="text-2xl font-bold">Formos statistika</h1>
+                <p class="text-gray-600">Duomenys iš Google Sheets per n8n webhook</p>
+            </div>
+            <a href="./index.html" class="px-4 py-2 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-800">
+                Atgal į formą
+            </a>
+        </div>
+
+        <div id="statusBox" class="card p-5 mb-4">
+            <div class="flex items-center gap-3">
+                <div class="h-5 w-5 rounded-full border-2 border-blue-600 border-t-transparent animate-spin"></div>
+                <div>Įkeliama...</div>
+            </div>
+        </div>
+
+        <div class="grid gap-4 md:grid-cols-2">
+            <div class="card p-5">
+                <h2 class="font-semibold mb-3">Suvestinė</h2>
+                <div class="space-y-2">
+                    <div class="flex justify-between">
+                        <span class="text-gray-600">Įrašų kiekis</span>
+                        <span class="font-medium" id="totalCount">-</span>
+                    </div>
+                    <div class="flex justify-between">
+                        <span class="text-gray-600">Paskutinis įrašas</span>
+                        <span class="font-medium" id="lastData">-</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card p-5">
+                <h2 class="font-semibold mb-3">Tikslų pasiskirstymas</h2>
+                <div class="flex flex-col gap-3">
+                    <div class="w-full">
+                        <canvas id="tikslasChart" height="220"></canvas>
+                    </div>
+                    <div id="tikslasCounts" class="space-y-2"></div>
+                </div>
+            </div>
+
+            <div class="card p-5">
+                <h2 class="font-semibold mb-3">Patirties lygio pasiskirstymas</h2>
+                <div class="flex flex-col gap-3">
+                    <div class="w-full">
+                        <canvas id="levelChart" height="220"></canvas>
+                    </div>
+                    <div id="levelCounts" class="space-y-2"></div>
+                </div>
+            </div>
+
+            <div class="card p-5">
+                <h2 class="font-semibold mb-3">Tikslas × Patirtis</h2>
+                <div class="w-full mb-4">
+                    <canvas id="comboChart" height="220"></canvas>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-sm">
+                        <thead>
+                            <tr class="text-left text-gray-600">
+                                <th class="pb-2 pr-3"> </th>
+                                <th class="pb-2 pr-3" id="crossLevelHeaders1"> </th>
+                                <th class="pb-2" id="crossLevelHeaders2"> </th>
+                            </tr>
+                        </thead>
+                        <tbody id="crossTableBody" class="font-medium">
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <div class="card p-5 mt-4">
+            <div class="flex items-center justify-between mb-3">
+                <h2 class="font-semibold">Paskutiniai įrašai</h2>
+                <div class="text-gray-600 text-sm">Rodo paskutinius 10 iš JSON</div>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-sm">
+                    <thead class="text-left text-gray-600">
+                        <tr>
+                            <th class="pb-2 pr-3">#</th>
+                            <th class="pb-2 pr-3">Data</th>
+                            <th class="pb-2 pr-3">Tikslas</th>
+                            <th class="pb-2 pr-3">Patirties lygis</th>
+                            <th class="pb-2">Šaltinis</th>
+                        </tr>
+                    </thead>
+                    <tbody id="lastRowsBody"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const WEBHOOK_URL = 'https://fast2deimante.app.n8n.cloud/webhook/99390f1d-0aa2-473f-afb9-67d56d5b4f3a';
+        const CHART_COLORS = [
+            '#2563eb', '#16a34a', '#f59e0b', '#ef4444', '#8b5cf6',
+            '#06b6d4', '#f97316', '#84cc16', '#e11d48', '#22c55e'
+        ];
+
+        function safeString(v) {
+            if (v === null || v === undefined) return '';
+            return String(v);
+        }
+
+        function normalizeItem(it) {
+            // n8n dažnai grąžina jau "Google Sheets row" objektą:
+            // { row_number, Data, Tikslas, Patirties lygis, Šaltinis }
+            const dataVal = it?.Data ?? it?.data ?? it?.Date ?? '';
+            const tikslasVal = it?.Tikslas ?? it?.tikslas ?? it?.goal ?? '';
+            const levelVal = it?.['Patirties lygis'] ?? it?.['patirties lygis'] ?? it?.PatirtiesLygis ?? it?.level ?? '';
+            const sourceVal = it?.Šaltinis ?? it?.['Šaltinis'] ?? it?.šaltinis ?? it?.source ?? '';
+            const rowNum = it?.row_number ?? it?.rowNumber ?? '';
+            return {
+                row_number: rowNum,
+                Data: safeString(dataVal),
+                Tikslas: safeString(tikslasVal),
+                'Patirties lygis': safeString(levelVal),
+                'Šaltinis': safeString(sourceVal)
+            };
+        }
+
+        function setStatus(msg, type) {
+            const box = document.getElementById('statusBox');
+            box.innerHTML = '';
+            const cls = type === 'error' ? 'text-red-700' : type === 'ok' ? 'text-green-700' : 'text-gray-900';
+            box.classList.add('card', 'p-5', 'mb-4');
+            box.innerHTML = `
+                <div class="flex items-center gap-3">
+                    <div class="h-2 w-2 rounded-full ${type === 'error' ? 'bg-red-600' : type === 'ok' ? 'bg-green-600' : 'bg-blue-600'}"></div>
+                    <div class="${cls}">${msg}</div>
+                </div>
+            `;
+        }
+
+        function renderCounts(containerId, countsMap) {
+            const el = document.getElementById(containerId);
+            el.innerHTML = '';
+            if (countsMap.size === 0) {
+                el.innerHTML = `<div class="text-gray-600">Nėra duomenų.</div>`;
+                return;
+            }
+
+            [...countsMap.entries()]
+                .sort((a, b) => b[1] - a[1])
+                .forEach(([label, count]) => {
+                    el.innerHTML += `
+                        <div class="flex items-center justify-between gap-3">
+                            <div class="text-gray-800">${label || '-'}</div>
+                            <div class="font-semibold">${count}</div>
+                        </div>
+                    `;
+                });
+        }
+
+        let tikslasChart;
+        let levelChart;
+        let comboChart;
+
+        function renderPieChart(canvasId, countsMap, maxSlices = 8) {
+            const canvas = document.getElementById(canvasId);
+            if (!canvas) return;
+
+            const sorted = [...countsMap.entries()].sort((a, b) => b[1] - a[1]);
+            if (sorted.length === 0) {
+                const ctx = canvas.getContext('2d');
+                if (ctx) {
+                    const w = canvas.width || 600;
+                    const h = canvas.height || 220;
+                    ctx.clearRect(0, 0, w, h);
+                    ctx.font = '14px sans-serif';
+                    ctx.fillStyle = '#6b7280';
+                    ctx.fillText('Nėra duomenų', 10, 30);
+                }
+                return;
+            }
+
+            let labels = sorted.map(([label]) => label || '-');
+            let data = sorted.map(([, count]) => count);
+
+            if (labels.length > maxSlices) {
+                const topLabels = labels.slice(0, maxSlices);
+                const topData = data.slice(0, maxSlices);
+                const restSum = data.slice(maxSlices).reduce((a, b) => a + b, 0);
+                labels = topLabels.concat(['Kiti']);
+                data = topData.concat([restSum]);
+            }
+
+            const backgroundColors = labels.map((_, idx) => CHART_COLORS[idx % CHART_COLORS.length]);
+
+            const ctx = canvas.getContext('2d');
+            const commonConfig = {
+                type: 'pie',
+                data: {
+                    labels,
+                    datasets: [{
+                        data,
+                        backgroundColor: backgroundColors
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    plugins: {
+                        legend: { position: 'bottom' },
+                        tooltip: { enabled: true }
+                    }
+                }
+            };
+
+            if (canvasId === 'tikslasChart') {
+                if (tikslasChart) tikslasChart.destroy();
+                tikslasChart = new Chart(ctx, commonConfig);
+            } else if (canvasId === 'levelChart') {
+                if (levelChart) levelChart.destroy();
+                levelChart = new Chart(ctx, commonConfig);
+            } else if (canvasId === 'comboChart') {
+                if (comboChart) comboChart.destroy();
+                comboChart = new Chart(ctx, commonConfig);
+            }
+        }
+
+        function getUniqueOrdered(arr) {
+            const seen = new Set();
+            const out = [];
+            for (const v of arr) {
+                if (!seen.has(v)) {
+                    seen.add(v);
+                    out.push(v);
+                }
+            }
+            return out;
+        }
+
+        async function loadStats() {
+            try {
+                setStatus('Įkeliama...', 'loading');
+                const res = await fetch(WEBHOOK_URL, { method: 'GET' });
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+
+                const json = await res.json();
+                const rawItems = Array.isArray(json) ? json : (json?.data ?? json?.rows ?? []);
+                const items = rawItems.map(normalizeItem);
+
+                document.getElementById('totalCount').textContent = String(items.length);
+                document.getElementById('lastData').textContent = items.length ? items[items.length - 1].Data : '-';
+
+                const tikslasCounts = new Map();
+                const levelCounts = new Map();
+                const comboCounts = new Map();
+                for (const it of items) {
+                    const t = it.Tikslas || '';
+                    const l = it['Patirties lygis'] || '';
+                    tikslasCounts.set(t, (tikslasCounts.get(t) || 0) + 1);
+                    levelCounts.set(l, (levelCounts.get(l) || 0) + 1);
+                    const comboLabel = `${t || '-'} · ${l || '-'}`;
+                    comboCounts.set(comboLabel, (comboCounts.get(comboLabel) || 0) + 1);
+                }
+                renderCounts('tikslasCounts', tikslasCounts);
+                renderCounts('levelCounts', levelCounts);
+                renderPieChart('tikslasChart', tikslasCounts, 8);
+                renderPieChart('levelChart', levelCounts, 6);
+                renderPieChart('comboChart', comboCounts, 8);
+
+                // Cross table (2 stulpeliai pagal realius level'ius)
+                const tikslasList = getUniqueOrdered(items.map(i => i.Tikslas || '-')).slice(0, 10);
+                const levelList = getUniqueOrdered(items.map(i => i['Patirties lygis'] || '-')).slice(0, 2);
+
+                const headers = document.getElementById('crossTableBody');
+                document.getElementById('crossLevelHeaders1').textContent = levelList[0] || '-';
+                document.getElementById('crossLevelHeaders2').textContent = levelList[1] || '';
+
+                const crossBody = document.getElementById('crossTableBody');
+                crossBody.innerHTML = '';
+
+                const countCross = (tikslas, level) => items.filter(i => i.Tikslas === tikslas && i['Patirties lygis'] === level).length;
+
+                for (const t of tikslasList) {
+                    const c1 = countCross(t, levelList[0] || '');
+                    const c2 = countCross(t, levelList[1] || '');
+                    crossBody.innerHTML += `
+                        <tr class="border-t border-gray-100">
+                            <td class="py-2 pr-3 font-semibold">${t}</td>
+                            <td class="py-2 pr-3">${c1}</td>
+                            <td class="py-2">${c2}</td>
+                        </tr>
+                    `;
+                }
+
+                // Last 10 rows
+                const lastRows = items.slice(-10).reverse();
+                const lastBody = document.getElementById('lastRowsBody');
+                lastBody.innerHTML = '';
+                lastRows.forEach((it) => {
+                    lastBody.innerHTML += `
+                        <tr class="border-t border-gray-100">
+                            <td class="py-2 pr-3 text-gray-600">${it.row_number || ''}</td>
+                            <td class="py-2 pr-3">${it.Data}</td>
+                            <td class="py-2 pr-3">${it.Tikslas}</td>
+                            <td class="py-2 pr-3">${it['Patirties lygis']}</td>
+                            <td class="py-2">${it['Šaltinis']}</td>
+                        </tr>
+                    `;
+                });
+
+                setStatus('Duomenys įkelti sėkmingai.', 'ok');
+            } catch (err) {
+                console.error(err);
+                setStatus('Nepavyko įkelti statistikos. Patikrink, ar webhook leidžia CORS ir ar grąžina JSON.', 'error');
+            }
+        }
+
+        // Start
+        loadStats();
+    </script>
+</body>
+</html>
+
